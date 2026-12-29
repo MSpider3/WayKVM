@@ -52,9 +52,7 @@ jobs:
         run: cargo build --release --locked -p ${{ matrix.package }}
 
       - name: Rename binary
-        run: |
-          mkdir dist
-          cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
+        run: mkdir dist && cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
 
       - name: Build .deb
         if: matrix.deb
