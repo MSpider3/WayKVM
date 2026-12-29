@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Manual runs build everything but do not publish
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yaml
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          #TODO: possibly add more distros to this matrix, can't be bothered right now tho
+          # 22.04 on purpose: binaries built against its glibc also run on newer distros
+          - os: ubuntu-22.04
+            package: kvm-host
+            binary: kvm-host
+            asset: kvm-host-linux-x86_64
+            rustflags: ""
+            deb: true
+          # Static CRT, so Windows does not need the VC++ redistributable
+          - os: windows-latest
+            package: kvm-client
+            binary: kvm-client.exe
+            asset: kvm-client-windows-x86_64.exe
+            rustflags: "-C target-feature=+crt-static"
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - name: Build
+        run: cargo build --release --locked -p ${{ matrix.package }}
+
+      - name: Rename binary
+        run: mkdir dist && cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
+
+      - name: Build .deb
+        if: matrix.deb
+        run: |
+          cargo install cargo-deb --locked
+          args=(-p "${{ matrix.package }}" --no-build --output dist/)
+          # On a tag, take the package version from it (v0.1.0 -> 0.1.0)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            args+=(--deb-version "${GITHUB_REF_NAME#v}")
+          fi
+          cargo deb "${args[@]}"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum kvm-* > SHA256SUMS
+
+      # https://github.com/softprops/action-gh-release/releases/tag/v3.1.1
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5
+        with:
+          files: dist/**
+          generate_release_notes: true
+          fail_on_unmatched_files: true
