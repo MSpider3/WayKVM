@@ -89,7 +89,8 @@ jobs:
         working-directory: dist
         run: sha256sum kvm-* > SHA256SUMS
 
-      - uses: softprops/action-gh-release@v3
+      # https://github.com/softprops/action-gh-release/releases/tag/v3.1.1
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5
         with:
           files: dist/**
           generate_release_notes: true
