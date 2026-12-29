@@ -1,0 +1,44 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Lets release.yml run these same tests before it builds
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            package: kvm-host
+          - os: windows-latest
+            package: kvm-client
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          components: "rustfmt, clippy"
+
+      - name: Lint
+        uses: clechasseur/rs-clippy-check@v6.1.2
+        with:
+          args: --all-targets --all-features -p kvm-common -p ${{ matrix.package }}
+
+      - name: Check Formatting
+        uses: actions-rust-lang/rustfmt@v1
+
+      - name: Test
+        run: cargo test --locked -p kvm-common -p ${{ matrix.package }}

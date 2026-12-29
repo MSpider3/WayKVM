@@ -2,9 +2,8 @@ name: Release
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
-  pull_request:
+  # Manual runs build everything but do not publish
   workflow_dispatch:
 
 permissions:
@@ -14,17 +13,23 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yaml
+
   build:
+    needs: test
     strategy:
       fail-fast: false
       matrix:
         include:
+          #TODO: possibly add more distros to this matrix, can't be bothered right now tho
           # 22.04 on purpose: binaries built against its glibc also run on newer distros
           - os: ubuntu-22.04
             package: kvm-host
             binary: kvm-host
             asset: kvm-host-linux-x86_64
             rustflags: ""
+            deb: true
           # Static CRT, so Windows does not need the VC++ redistributable
           - os: windows-latest
             package: kvm-client
@@ -40,11 +45,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Update Rust
-        run: rustup update stable && rustup default stable
-
-      - name: Test
-        run: cargo test --locked -p kvm-common -p ${{ matrix.package }}
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2
 
       - name: Build
         run: cargo build --release --locked -p ${{ matrix.package }}
@@ -54,10 +56,21 @@ jobs:
           mkdir dist
           cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
 
+      - name: Build .deb
+        if: matrix.deb
+        run: |
+          cargo install cargo-deb --locked
+          args=(-p "${{ matrix.package }}" --no-build --output dist/)
+          # On a tag, take the package version from it (v0.1.0 -> 0.1.0)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            args+=(--deb-version "${GITHUB_REF_NAME#v}")
+          fi
+          cargo deb "${args[@]}"
+
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
+          path: dist/
           if-no-files-found: error
 
   release:
@@ -76,13 +89,8 @@ jobs:
         working-directory: dist
         run: sha256sum kvm-* > SHA256SUMS
 
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          gh release create "$TAG" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --title "$TAG" \
-            --generate-notes
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/**
+          generate_release_notes: true
+          fail_on_unmatched_files: true
